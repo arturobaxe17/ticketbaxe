@@ -40,8 +40,30 @@ export async function adminApi<T = any>(
   };
   const { data, error } = await supabase.functions.invoke('admin', { body: { action, ...body }, headers });
   if (error) {
-    const detail = typeof data?.error === 'string' ? data.error : error.message;
-    throw new Error(detail || 'No se pudo completar la operación.');
+    // FunctionsHttpError keeps the Edge Function Response in error.context.
+    // Read a clone so the SDK's original response remains untouched.
+    const responseContext = (error as Error & { context?: unknown }).context;
+    let errorPayload: { error?: unknown; code?: unknown } | null = null;
+    let responseStatus: number | undefined;
+
+    if (responseContext instanceof Response) {
+      responseStatus = responseContext.status;
+      errorPayload = await responseContext.clone().json().catch(() => null);
+    }
+
+    const detail = typeof errorPayload?.error === 'string'
+      ? errorPayload.error
+      : typeof data?.error === 'string'
+        ? data.error
+        : error.message;
+
+    const surfacedError = new Error(detail || 'No se pudo completar la operación.') as Error & {
+      code?: string;
+      status?: number;
+    };
+    if (typeof errorPayload?.code === 'string') surfacedError.code = errorPayload.code;
+    if (responseStatus !== undefined) surfacedError.status = responseStatus;
+    throw surfacedError;
   }
   if (data?.ok === false) throw new Error(data.error || 'No se pudo completar la operación.');
   return data as ApiResult<T>;
