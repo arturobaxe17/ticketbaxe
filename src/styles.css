@@ -2758,3 +2758,23 @@ body, html { background: var(--paper); color: var(--ink); }
   .establishment-payment-cell{min-width:125px}
   .establishment-pay-button{max-width:150px}
 }
+
+
+/* Keep admin feedback visible above dialogs and while working lower in long lists. */
+.admin-shell .admin-main > .notice {
+  position: fixed;
+  top: 16px;
+  right: 24px;
+  z-index: 50;
+  width: min(560px, calc(100vw - 48px));
+  margin: 0;
+  box-shadow: 0 12px 32px rgba(16, 20, 17, .14);
+}
+
+@media (max-width: 720px) {
+  .admin-shell .admin-main > .notice {
+    top: 12px;
+    right: 12px;
+    width: calc(100vw - 24px);
+  }
+}
