@@ -7,7 +7,8 @@ type Notice = { kind: 'success' | 'error' | 'info'; text: string } | null;
 type EventRecord = {
   id: string; name: string; description: string; starts_at: string; deadline_at: string;
   capacity: number | null; status: 'open' | 'closed' | 'cancelled'; poster_url?: string | null; is_published?: boolean; is_paused?: boolean;
-  attendee_count?: number; group_count?: number; settlement_total?: number; settlement_paid_total?: number; settlement_credit_total?: number; settlement_missing_price_count?: number; has_official_snapshot?: boolean;
+  attendee_count?: number; customer_paid_count?: number; customer_unpaid_count?: number; group_count?: number;
+  settlement_total?: number; settlement_paid_total?: number; settlement_credit_total?: number; settlement_missing_price_count?: number; has_official_snapshot?: boolean;
   group_attendee_count?: number; total_attendee_count?: number; editable?: boolean;
 };
 type AttendeeForm = { id: string; full_name: string; document_type: 'DNI' | 'NIE' | 'PASSPORT'; document: string };
@@ -1136,12 +1137,34 @@ function AdminApp() {
       </> : <>
         <div className="admin-title-row"><div><span className="eyebrow">TICKETBAXE</span><h1>Eventos</h1><p>Crea eventos y consulta sus listas.</p></div><div className="admin-title-actions"><button className="button button-light" onClick={() => { setEventForm({ id: '', name: '', description: '', starts_at: '', deadline_at: '', capacity: '', is_published: true, poster_url: '' }); setPosterFile(null); setShowEventForm(true); }}>＋ Crear evento</button><button className="button button-primary" onClick={() => { setGroupForm({ id: '', label: '', responsible_name: '', rrpp_name: '', contact: '', event_ids: [] }); setShowGroupForm(true); void loadGroups(); }}>＋ Crear grupo</button></div></div>
         {tab === 'dashboard' && <>
-          <div className="overview-cards"><div className="overview-card"><span>EVENTOS</span><strong>{events.length}</strong><small>En el calendario</small></div><div className="overview-card"><span>GRUPOS ACTIVOS</span><strong>{activeGroups}</strong><small>Con acceso habilitado</small></div><div className="overview-card"><span>PERSONAS APUNTADAS</span><strong>{events.reduce((sum, event) => sum + (event.attendee_count ?? 0), 0)}</strong><small>Suma de todos los eventos</small></div><div className="overview-card"><span>PENDIENTE DE LIQUIDAR</span><strong>{formatEuro(events.filter(event => event.status === 'closed' || event.has_official_snapshot).reduce((sum, event) => sum + Number(event.settlement_total ?? 0), 0))}</strong><small>Eventos cerrados o reabiertos</small></div><div className="overview-card"><span>YA PAGADO AL ESTABLECIMIENTO</span><strong>{formatEuro(events.filter(event => event.status === 'closed' || event.has_official_snapshot).reduce((sum, event) => sum + Number(event.settlement_paid_total ?? 0), 0))}</strong><small>Importe ya entregado</small></div></div>
+          <section className="overview-section">
+            <div className="overview-section-title">ASISTENCIA Y COBROS DE CLIENTES</div>
+            <div className="overview-cards overview-cards-activity">
+              <div className="overview-card"><span>EVENTOS</span><strong>{events.length}</strong><small>En el calendario</small></div>
+              <div className="overview-card"><span>GRUPOS ACTIVOS</span><strong>{activeGroups}</strong><small>Con acceso habilitado</small></div>
+              <div className="overview-card"><span>PERSONAS ACTIVAS</span><strong>{events.reduce((sum, event) => sum + (event.attendee_count ?? 0), 0)}</strong><small>Sin contar canceladas</small></div>
+              <div className="overview-card overview-card-unpaid"><span>CLIENTES POR PAGAR</span><strong>{events.reduce((sum, event) => sum + (event.customer_unpaid_count ?? 0), 0)}</strong><small>Entradas activas pendientes</small></div>
+              <div className="overview-card overview-card-paid"><span>CLIENTES QUE YA PAGARON</span><strong>{events.reduce((sum, event) => sum + (event.customer_paid_count ?? 0), 0)}</strong><small>Entradas activas cobradas</small></div>
+            </div>
+          </section>
+          <section className="overview-section overview-section-settlement">
+            <div className="overview-section-title">LIQUIDACIÓN CON EL ESTABLECIMIENTO</div>
+            <div className="overview-cards overview-cards-settlement">
+              <div className="overview-card overview-card-unpaid"><span>PENDIENTE DE ENTREGAR</span><strong>{formatEuro(events.filter(event => event.status === 'closed' || event.has_official_snapshot).reduce((sum, event) => sum + Number(event.settlement_total ?? 0), 0))}</strong><small>Eventos cerrados o con lista oficial</small></div>
+              <div className="overview-card overview-card-paid"><span>YA ENTREGADO AL ESTABLECIMIENTO</span><strong>{formatEuro(events.filter(event => event.status === 'closed' || event.has_official_snapshot).reduce((sum, event) => sum + Number(event.settlement_paid_total ?? 0), 0))}</strong><small>Importe registrado como entregado</small></div>
+            </div>
+          </section>
           <div className="section-heading"><div><h2>Calendario de eventos</h2><p>Abre cualquier evento para revisar las listas y generar su versión oficial.</p></div><button className="text-button" onClick={() => void loadDashboard()}>↻ Actualizar</button></div>
           {events.length === 0 ? <EmptyState title="Todavía no has creado eventos" text="Crea el primer evento para empezar a organizar la lista." /> : <div className="admin-event-list">{events.map(item => <button className="admin-event-row" key={item.id} onClick={() => void openAdminEvent(item)}>
             <div className="admin-event-date"><strong>{new Date(item.starts_at).toLocaleDateString('es-ES', { day: '2-digit' })}</strong><span>{new Date(item.starts_at).toLocaleDateString('es-ES', { month: 'short' }).replace('.', '')}</span></div>
-            <div className="admin-event-name"><strong>{item.name}</strong><span>{dateTime(item.starts_at)} · {item.group_count ?? 0} grupos asignados · {(item.status === 'closed' || item.has_official_snapshot) ? 'Por liquidar: ' : 'Provisional: '}{formatEuro(item.settlement_total ?? 0)} · Ya entregado: {formatEuro(item.settlement_paid_total ?? 0)}</span></div>
-            <div className="admin-event-count"><strong>{item.attendee_count ?? 0}</strong><span>asistentes</span></div>
+            <div className="admin-event-name"><strong>{item.name}</strong><span>{dateTime(item.starts_at)} · {item.group_count ?? 0} grupos asignados</span></div>
+            <div className="admin-event-kpis" aria-label="Resumen de cobros y liquidación del evento">
+              <div className="admin-event-kpi admin-event-kpi-unpaid"><strong>{item.customer_unpaid_count ?? 0}</strong><span>Clientes por pagar</span></div>
+              <div className="admin-event-kpi admin-event-kpi-paid"><strong>{item.customer_paid_count ?? 0}</strong><span>Clientes pagados</span></div>
+              <div className="admin-event-kpi admin-event-kpi-money"><strong>{formatEuro(item.settlement_total ?? 0)}</strong><span>{(item.status === 'closed' || item.has_official_snapshot) ? 'Por entregar' : 'Pendiente provisional'}</span></div>
+              <div className="admin-event-kpi admin-event-kpi-delivered"><strong>{formatEuro(item.settlement_paid_total ?? 0)}</strong><span>Ya entregado</span></div>
+              {Number(item.settlement_missing_price_count ?? 0) > 0 && <small className="admin-event-missing-price">{item.settlement_missing_price_count} clientes pagados sin precio registrado</small>}
+            </div>
             <StatusPill status={item.status} editable={item.status === 'open' && new Date(item.deadline_at).getTime() > Date.now()} paused={item.is_paused} /><b className="row-arrow">→</b>
           </button>)}</div>}
         </>}
