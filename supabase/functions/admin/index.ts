@@ -280,7 +280,16 @@ Deno.serve(async (req: Request) => {
       const settlementGrossByEvent = new Map<string, number>();
       const settlementPaidByEvent = new Map<string, number>();
       const settlementMissingPriceByEvent = new Map<string, number>();
+      const customerPaidByEvent = new Map<string, number>();
+      const customerUnpaidByEvent = new Map<string, number>();
       for (const attendee of settlementRows ?? []) {
+        if (attendee.status !== 'cancelled') {
+          if (attendee.paid === true) {
+            customerPaidByEvent.set(attendee.event_id, (customerPaidByEvent.get(attendee.event_id) ?? 0) + 1);
+          } else {
+            customerUnpaidByEvent.set(attendee.event_id, (customerUnpaidByEvent.get(attendee.event_id) ?? 0) + 1);
+          }
+        }
         if (attendee.establishment_paid_at !== null && attendee.establishment_paid_amount !== null) {
           settlementPaidByEvent.set(attendee.event_id,
             (settlementPaidByEvent.get(attendee.event_id) ?? 0) + Number(attendee.establishment_paid_amount));
@@ -304,6 +313,8 @@ Deno.serve(async (req: Request) => {
           attendee_count: Number(item.attendee_count ?? 0),
           confirmed_count: Number(item.confirmed_count ?? 0),
           pending_count: Number(item.pending_count ?? 0),
+          customer_paid_count: customerPaidByEvent.get(event.id) ?? 0,
+          customer_unpaid_count: customerUnpaidByEvent.get(event.id) ?? 0,
           group_count: Number(item.group_count ?? 0),
           has_official_snapshot: hasOfficialSnapshot.has(event.id),
           settlement_total: Math.round(Math.max(0, (settlementGrossByEvent.get(event.id) ?? 0) - (settlementPaidByEvent.get(event.id) ?? 0)) * 100) / 100,
