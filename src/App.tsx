@@ -49,6 +49,19 @@ function isNominativeLocked(person: Attendee): boolean {
   return Boolean(person.price_frozen_at) || (person.paid === true && person.entry_number !== null && person.entry_number !== undefined);
 }
 
+function normalizeSearchValue(value: unknown): string {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .toLocaleLowerCase('es')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
+function compactSearchValue(value: unknown): string {
+  return normalizeSearchValue(value).replace(/[^a-z0-9]/g, '');
+}
+
 function App() {
   if (!hasSupabaseConfig) return <SetupNotice />;
   return window.location.pathname.startsWith('/admin') ? <AdminApp /> : <PortalApp />;
@@ -474,6 +487,7 @@ function AdminApp() {
   const [events, setEvents] = useState<EventRecord[]>([]); const [activeGroups, setActiveGroups] = useState(0);
   const [groups, setGroups] = useState<GroupRecord[]>([]); const [auditEntries, setAuditEntries] = useState<any[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<any>(null);
+  const [attendeeSearch, setAttendeeSearch] = useState('');
   const [entryNumberDrafts, setEntryNumberDrafts] = useState<Record<string, string>>({});
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [showEventForm, setShowEventForm] = useState(false); const [showGroupForm, setShowGroupForm] = useState(false);
@@ -606,6 +620,7 @@ function AdminApp() {
   useEffect(() => { if (authStage === 'app') { if (tab === 'dashboard') void loadDashboard(); if (tab === 'groups') void loadGroups(); if (tab === 'audit') void loadAudit(); } }, [authStage, tab]);
 
   async function openAdminEvent(item: EventRecord) {
+    setAttendeeSearch('');
     setEntryNumberDrafts({});
     setPriceDrafts({});
     setBusy(true);
@@ -926,6 +941,31 @@ function AdminApp() {
   const settlementCreditTotal = Math.max(0, settlementPaidTotal - settlementGrossTotal);
   const missingSettlementPriceCount = selectedEvent ? selectedEvent.attendees.filter((person: Attendee) => person.status !== 'cancelled' && person.paid === true && person.price_paid == null).length : 0;
 
+  const attendeeSearchTerms = normalizeSearchValue(attendeeSearch).split(' ').filter(Boolean);
+  const searchableAttendees = selectedEvent ? (selectedEvent.attendees as Attendee[]).map((person: Attendee) => {
+    const group = selectedEvent.groups.find((item: GroupRecord) => item.id === person.group_id);
+    const searchableText = normalizeSearchValue([
+      person.full_name,
+      person.document,
+      person.document_type,
+      person.entry_number,
+      person.price_paid,
+      person.status === 'cancelled' ? 'cancelado' : person.status === 'pending' ? 'pendiente' : 'confirmado',
+      person.paid ? 'pagado' : 'pendiente de pago',
+      person.is_loose ? 'entradas sueltas' : '',
+      group?.label,
+      group?.responsible_name,
+    ].join(' '));
+    const compactText = compactSearchValue([person.document, person.entry_number].join(' '));
+    const matches = attendeeSearchTerms.every(term =>
+      searchableText.includes(term) || compactText.includes(compactSearchValue(term)),
+    );
+    return { person, matches };
+  }) : [];
+  const filteredGroupAttendees = searchableAttendees.filter(item => !item.person.is_loose && item.matches).map(item => item.person);
+  const filteredLooseAttendees = searchableAttendees.filter(item => item.person.is_loose && item.matches).map(item => item.person);
+  const matchedAttendeeCount = filteredGroupAttendees.length + filteredLooseAttendees.length;
+
   async function logoutAdmin() {
     await adminApi('logout_admin_session').catch(() => undefined);
     sessionStorage.removeItem('ticketbaxe_admin_email_session');
@@ -967,6 +1007,24 @@ function AdminApp() {
         <button className="back-link" onClick={() => { setSelectedEvent(null); void loadDashboard(); }}>← Volver al panel</button>
         <section className="event-detail-header admin-detail-header"><div><span className="eyebrow">DETALLE DEL EVENTO</span><h1>{selectedEvent.event.name}</h1><p>{dateTime(selectedEvent.event.starts_at)} <span className="dot-separator">·</span> Cierre: {dateTime(selectedEvent.event.deadline_at)}</p></div><StatusPill status={selectedEvent.event.status} editable={selectedEvent.event.status === 'open' && new Date(selectedEvent.event.deadline_at).getTime() > Date.now()} paused={selectedEvent.event.is_paused} /></section>
         <div className="detail-stats"><div><span>Asistentes activos</span><strong>{selectedEvent.attendees.filter((p: Attendee) => p.status !== 'cancelled').length}</strong></div><div><span>Grupos asignados</span><strong>{selectedEvent.groups.length}</strong></div><div><span>Aforo</span><strong className="stat-date">{selectedEvent.event.capacity ?? 'Sin límite'}</strong></div></div>
+        <section className="attendee-search-panel" aria-label="Buscar asistentes en este evento">
+          <div className="attendee-search-field">
+            <span className="attendee-search-symbol" aria-hidden="true">⌕</span>
+            <input
+              type="search"
+              value={attendeeSearch}
+              onChange={event => setAttendeeSearch(event.target.value)}
+              placeholder="Buscar por nombre, DNI/NIE, pasaporte o número de entrada…"
+              aria-label="Buscar asistentes por nombre, documento o número de entrada"
+              maxLength={100}
+            />
+            {attendeeSearch && <button type="button" className="attendee-search-clear" onClick={() => setAttendeeSearch('')}>Limpiar</button>}
+          </div>
+          <div className="attendee-search-count">
+            <strong>{matchedAttendeeCount}</strong> de {selectedEvent.attendees.length} asistentes
+            {attendeeSearch.trim() && <span> coinciden con la búsqueda</span>}
+          </div>
+        </section>
         <section className="settlement-panel">
           <div className="settlement-total">
             <span>{(selectedEvent.event.status === 'closed' || selectedEvent.snapshots?.length > 0) ? 'PENDIENTE DE LIQUIDAR' : 'PENDIENTE PROVISIONAL'}</span>
@@ -997,7 +1055,7 @@ function AdminApp() {
         {(selectedEvent.event.status !== 'open' || new Date(selectedEvent.event.deadline_at).getTime() <= Date.now()) && selectedEvent.event.status !== 'cancelled' && <div className="locked-banner"><span>🔒</span><div><strong>Edición bloqueada.</strong><p>Para corregir un dato, reabre el evento con un nuevo plazo. Después podrás generar una nueva versión oficial.</p></div></div>}
         {selectedEvent.attendees.some((person: Attendee) => person.name_duplicate) && <div className="duplicate-alert"><strong>⚠ Posibles nombres repetidos detectados</strong><span>Revisa los avisos marcados en la lista y consúltalo con el responsable del grupo. No se bloquean automáticamente porque pueden ser personas distintas con el mismo nombre.</span></div>}
         <div className="table-card"><div className="table-scroll"><table><thead><tr><th>Grupo responsable</th><th>Nombre</th><th>N.º entrada</th><th>Precio (€)</th><th>Documento</th><th>Pago cliente</th><th>Establecimiento</th><th className="action-cell">Acciones</th></tr></thead><tbody>
-          {selectedEvent.attendees.filter((person: Attendee) => !person.is_loose).map((person: Attendee) => {
+          {filteredGroupAttendees.map((person: Attendee) => {
             const entryDraft = entryNumberDrafts[person.id] ?? String(person.entry_number ?? '');
             const entryUnchanged = entryDraft.trim() === String(person.entry_number ?? '');
             const priceDraft = priceDrafts[person.id] ?? String(person.price_paid ?? '');
@@ -1026,7 +1084,7 @@ function AdminApp() {
               <td className="action-cell">{person.name_duplicate && <span className="duplicate-warning" title="Coincide con otro nombre de este evento">⚠ Nombre repetido</span>}<div className="row-actions"><button type="button" className="info-icon-button" onClick={() => void openAdminAttendeeHistory(person)} title="Ver historial de cambios" aria-label={'Ver historial de ' + person.full_name}>ⓘ</button>{selectedEvent.event.status === 'open' && new Date(selectedEvent.event.deadline_at).getTime() > Date.now() && person.status !== 'cancelled' && <><button className="text-button" onClick={() => editAdminAttendee(person)}>Editar</button><button className="text-button text-danger" onClick={() => void cancelAdminAttendee(person)}>Cancelar</button></>}</div></td>
             </tr>;
           })}
-          {selectedEvent.attendees.every((person: Attendee) => person.is_loose) && <tr><td colSpan={8} className="empty-cell">Todavía no hay personas en las listas de grupo.</td></tr>}
+          {filteredGroupAttendees.length === 0 && <tr><td colSpan={8} className="empty-cell">{attendeeSearch.trim() ? 'No se han encontrado coincidencias en las listas de grupo.' : 'Todavía no hay personas en las listas de grupo.'}</td></tr>}
         </tbody></table></div></div>
         <section className="loose-tickets-section">
           <div className="section-heading">
@@ -1039,12 +1097,12 @@ function AdminApp() {
               {selectedEvent.event.status === 'open' && new Date(selectedEvent.event.deadline_at).getTime() > Date.now() && <button className="button button-primary" onClick={() => { setAdminAttendeeForm({ ...emptyAttendee, group_id: selectedEvent.loose_group.id }); setShowAdminAttendeeForm(true); }}>＋ Añadir entrada suelta</button>}
             </div>
           </div>
-          {selectedEvent.attendees.filter((person: Attendee) => person.is_loose).length === 0
+          {selectedEvent.attendees.filter((person: Attendee) => person.is_loose).length === 0 && !attendeeSearch.trim()
             ? <div className="loose-empty"><span className="loose-empty-icon">＋</span><div><strong>Aún no hay entradas sueltas</strong><p>Añade aquí a quien te pida una entrada directamente, sin pasar por un grupo.</p></div></div>
             : <div className="table-card"><div className="table-scroll"><table>
               <thead><tr><th>Nombre</th><th>N.º entrada</th><th>Precio (€)</th><th>Documento</th><th>Pago cliente</th><th>Establecimiento</th><th className="action-cell">Acciones</th></tr></thead>
               <tbody>
-                {selectedEvent.attendees.filter((person: Attendee) => person.is_loose).map((person: Attendee) => {
+                {filteredLooseAttendees.map((person: Attendee) => {
                   const entryDraft = entryNumberDrafts[person.id] ?? String(person.entry_number ?? '');
                   const entryUnchanged = entryDraft.trim() === String(person.entry_number ?? '');
                   const priceDraft = priceDrafts[person.id] ?? String(person.price_paid ?? '');
@@ -1067,6 +1125,7 @@ function AdminApp() {
                     <td className="action-cell"><div className="row-actions"><button type="button" className="info-icon-button" onClick={() => void openAdminAttendeeHistory(person)} title="Ver historial de cambios" aria-label={'Ver historial de ' + person.full_name}>ⓘ</button>{selectedEvent.event.status === 'open' && new Date(selectedEvent.event.deadline_at).getTime() > Date.now() && person.status !== 'cancelled' && <><button className="text-button" onClick={() => editAdminAttendee(person)}>Editar</button><button className="text-button text-danger" onClick={() => void cancelAdminAttendee(person)}>Cancelar</button></>}</div></td>
                   </tr>;
                 })}
+                {filteredLooseAttendees.length === 0 && <tr><td colSpan={7} className="empty-cell">{attendeeSearch.trim() ? 'No se han encontrado coincidencias en las entradas sueltas.' : 'Todavía no hay entradas sueltas.'}</td></tr>}
               </tbody>
             </table></div></div>}
         </section>
